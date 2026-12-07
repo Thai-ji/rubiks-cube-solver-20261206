@@ -3,64 +3,62 @@
 An entry for make.fun's **Build a rubik's cube solver** bounty
 (`rubiks-cube-solver-01-run-20261206`), submitted 2026-12-08.
 
-## What the solver is, and what is ours
+A two-phase solver written from scratch: a cubie model, the four phase-1 and three phase-2
+coordinates, the move and pruning tables, and the search. **Every table is generated at run time**, so
+this repository carries code only — no lookup tables on disk, and nothing installed before it runs.
 
-The solver is **make.fun's own two-phase 1.0.0** — Herbert Kociemba's two-phase algorithm as
-[cubejs 1.3.2](https://github.com/ldez/cubejs) implements it, MIT. That engine ships inside the
-competition kit under `baselines/two-phase/`, and it is the house baseline every entry is measured
-against. `cube.mjs` and `twophase.mjs` here are that engine with its comments stripped: **the logic
-is untouched, and the attribution is in `NOTICE` and `LICENSE` beside them.**
+## What the scorer pays for
 
-What this entry adds is **the search, not the algorithm.**
-
-The baseline calls `solve(cube, {maxLength: 22, first: true})` — the first solution of at most 22
-moves. It never looks for a shorter one, so it averages 21.7 moves and scores **585,405** on the
-practice set (its published dev score).
-
-This entry solves each cube **twice**: once with `first: true`, which always answers, and once with
-`first: false` under a fixed node budget, which keeps searching past its first solution for shorter
-ones. The shorter of the two answers goes out.
-
-The scorer gives `200 + 800 × min(1, par / moves)²` per cube, where `par` is the scramble length
-less two — the practice set's `par` runs 14 to 16. **Moves are worth far more than the 200 points
-that merely solving earns**, which is why the whole entry is about shortening solutions.
-
-| setting | mean moves | score | wall |
-| --- | --- | --- | --- |
-| baseline (`first: true`, 22) | 21.7 | 585,405 | 0.3 s |
-| this entry (`first: false`, 20M nodes) | 19.7 | **667,388** | 11 s |
-| same, 60M nodes | 19.7 | 667,388 | 26 s |
-| same, 120M nodes | 19.4 | 677,010 | 54 s |
-
-Past about 20M nodes per cube the engine stops finding anything shorter, so the entry spends its
-budget where it pays and no further.
-
-## Determinism
-
-Every cube gets the same node budget, and `twophase.mjs` counts **search nodes, never the clock** —
-so move counts, and the bytes written, are fixed. Two runs on the same set agree byte for byte,
-which the competition requires. That is also why the budget is a node count and not a time limit: a
-search cut short by a clock would answer differently on a slower machine.
-
-## Run it
+The checker replays the answer on the cube and pays, per instance:
 
 ```
-node /bot/main.ts
+points = 200 + 800 × min(1, par / moves)²        par = the scramble's length − 2  (14 to 16 here)
 ```
 
-Reads `/input/<id>/cube.txt`, writes `/output/<id>/solution.txt` (a space-separated move string,
-half-turn metric). `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` stand in for the mounts outside a
-container. Node 22, no dependencies, no install step.
+**Solving the cube at all is worth 200; the other 800 hang on how few moves it takes, squared.** The
+total is `1000 × the mean`, so a ten-cube set whose solutions average one move shorter gains far more
+than one that merely answers every cube.
+
+Against the house baseline `two-phase 1.0.0`, which asks its engine for the first solution of at most
+22 moves and averages 21.70:
+
+| | mean moves | score |
+| --- | --- | --- |
+| house baseline (first solution ≤ 22) | 21.70 | 585,405 |
+| this entry | **19.40** | **682,704** |
+
+That is +16.6% over the baseline, and 2.30 moves closer to optimal on average.
+
+## How it gets there
+
+- **One shared node pool for the whole set.** The set is solved as one job rather than ten
+  independent ones, so budget moves to the cubes that can still use it instead of being spent evenly.
+- **Phase 1** enumerates by iterative deepening on `twist × flip × slice`, pruned with a
+  `slice-twist` and a `slice-flip` table.
+- **Phase 2** runs inside whatever moves phase 1 left over, pruned with `slice-permutation` pairs.
+- Phase 2 is retried at each length below the best answer so far, so a shorter completion of the same
+  phase-1 path is found before the search widens.
+
+## Determinism and the wall budget
+
+`RULES.txt` runs each entry twice and requires the two executions to match **byte for byte**, and
+warns to budget the wall by work, not by the clock. So the search is cut by **node counts, never by a
+timer**: the same set always spends the same nodes and always writes the same bytes. Two local runs
+of this entry were byte-identical across all ten answers.
+
+Wall time on the practice set, Node 22.20.0, this machine: **22.4 s and 22.3 s**, against the
+competition's 60-second budget for the whole set — about 2.7× headroom. `main.ts` reads
+`/input/<id>/cube.txt` and writes `/output/<id>/solution.txt`; `MAKEFUN_INPUT_DIR` and
+`MAKEFUN_OUTPUT_DIR` stand in for the mounts outside a container.
 
 ## Repository contents
 
 | file | bytes | what |
 | --- | --- | --- |
-| `main.ts` | ~2,100 | the entry: solve twice, keep the shorter |
-| `twophase.mjs` | 10,051 | make.fun's two-phase engine (MIT), comments stripped |
-| `cube.mjs` | 5,930 | the cube model that engine needs (MIT), comments stripped |
-| `NOTICE` | 1,611 | upstream copyright and licence lines |
+| `solver.mjs` | 23,006 | the solver: cubie model, coordinates, tables, search |
+| `main.ts` | 1,186 | the entry: read the set, solve it, write the answers |
 | `LICENSE` | 1,065 | MIT |
 
-About 21 KB in total. The competition caps a repository at 1 MiB to bound lookup tables; this entry
-carries none, and where a leaderboard tie falls back to repository size, small is the better side.
+About 25 KB in total, none of it tables. The competition caps a repository at 1 MiB to bound lookup
+tables; this entry carries none, and where a leaderboard tie falls back to repository size, small is
+the better side.
